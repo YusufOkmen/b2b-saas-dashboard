@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { CalendarDays, CalendarRange, Wrench, Users, Settings, LogOut } from "lucide-react";
+import { CalendarDays, CalendarRange, Wrench, Users, Settings, LogOut, BarChart3 } from "lucide-react";
 
 interface DashboardNavProps {
   tenantId: string;
@@ -15,6 +15,7 @@ const NAV_ITEMS = [
   { label: "Appointments", href: "/dashboard/appointments", icon: CalendarDays },
   { label: "Services", href: "/dashboard/services", icon: Wrench },
   { label: "Staff", href: "/dashboard/staff", icon: Users },
+  { label: "Analytics", href: "/dashboard/analytics", icon: BarChart3 },
   { label: "Settings", href: "/dashboard/settings", icon: Settings },
 ];
 

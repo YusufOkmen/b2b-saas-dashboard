@@ -47,10 +47,15 @@ export default function LoginForm() {
         body: JSON.stringify(result.data),
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => null);
 
       if (!res.ok) {
-        setApiError(json.error ?? "Login failed.");
+        setApiError(json?.error ?? "Login failed.");
+        return;
+      }
+
+      if (!json?.data) {
+        setApiError("Unexpected server response. Please try again.");
         return;
       }
 

@@ -74,3 +74,35 @@ export async function POST(
 
   return successResponse(service, 201);
 }
+
+const deleteServiceSchema = z.object({
+  serviceId: z.string().uuid(),
+});
+
+// DELETE /api/tenants/[tenantId]/services
+// Body: { serviceId }
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: Promise<{ tenantId: string }> }
+) {
+  const { tenantId } = await params;
+  const { error } = await authoriseTenant(tenantId);
+  if (error) return error;
+
+  const body: unknown = await request.json().catch(() => null);
+  const parsed = deleteServiceSchema.safeParse(body);
+  if (!parsed.success) {
+    return errorResponse(parsed.error.issues[0]?.message ?? "Invalid input.", 422);
+  }
+
+  const { serviceId } = parsed.data;
+
+  const existing = await prisma.service.findFirst({
+    where: { id: serviceId, tenantId },
+    select: { id: true },
+  });
+  if (!existing) return errorResponse("Service not found.", 404);
+
+  await prisma.service.delete({ where: { id: serviceId } });
+  return successResponse({ deleted: true });
+}

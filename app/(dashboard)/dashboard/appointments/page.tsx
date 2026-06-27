@@ -32,6 +32,7 @@ export default async function AppointmentsPage({ searchParams }: PageProps) {
     orderBy: { startTime: "asc" },
     include: {
       service: { select: { title: true, durationMin: true } },
+      staff: { select: { name: true, email: true } },
     },
   });
 
@@ -50,9 +51,11 @@ export default async function AppointmentsPage({ searchParams }: PageProps) {
     customerName: appt.customerName,
     customerEmail: appt.customerEmail,
     customerPhone: appt.customerPhone,
+    notes: appt.notes,
     startTimeLabel: formatDateTime(appt.startTime),
     status: appt.status,
     service: appt.service,
+    staffName: appt.staff ? appt.staff.name ?? appt.staff.email.split("@")[0] : null,
   }));
 
   return (

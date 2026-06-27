@@ -24,6 +24,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   if (
     PUBLIC_PATHS.includes(pathname) ||
     pathname.startsWith("/api/public") ||
+    pathname.startsWith("/api/stripe/webhook") ||
     pathname.startsWith("/api/auth/login") ||
     pathname.startsWith("/api/auth/logout") ||
     pathname.startsWith("/_next") ||
@@ -84,5 +85,7 @@ function redirectToLogin(request: NextRequest): NextResponse {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // Exclude /api — API routes handle auth themselves; running proxy on /api
+  // can cause 404s for App Router handlers in Next.js 16 dev.
+  matcher: ["/((?!api/|_next/static|_next/image|favicon.ico).*)"],
 };

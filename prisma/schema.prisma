@@ -25,6 +25,8 @@ model Plan {
   name             String
   price            Float
   max_appointments Int
+  /// Stripe Price ID (price_...) for Checkout subscriptions.
+  stripePriceId    String?  @unique
   tenants          Tenant[]
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
@@ -39,6 +41,12 @@ model Tenant {
   users        User[]
   services     Service[]
   appointments Appointment[]
+  blockedSlots BlockedSlot[]
+
+  /// Stripe billing (set after first Checkout).
+  stripeCustomerId     String? @unique
+  stripeSubscriptionId String? @unique
+  subscriptionStatus   String?
 
   // ── Self-service booking availability ──
   // Times are "HH:mm" in the business's local timezone.
@@ -47,6 +55,8 @@ model Tenant {
   slotMinutes Int    @default(30)
   // Days the business accepts bookings. 0 = Sunday … 6 = Saturday.
   workingDays Int[]  @default([1, 2, 3, 4, 5])
+  // IANA timezone for slot calculations and display, e.g. "Europe/Istanbul".
+  timezone  String @default("UTC")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -55,12 +65,36 @@ model Tenant {
 model User {
   id        String    @id @default(uuid())
   email     String    @unique
+  name      String?
   password  String
   role      UserRole  @default(OWNER)
   tenantId  String?
   tenant    Tenant?   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  // Appointments this user is the assigned provider for.
+  appointments Appointment[]       @relation("StaffAppointments")
+  // Recurring weekly working hours for this provider.
+  availability StaffAvailability[]
+  blockedSlots BlockedSlot[]
+
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
+}
+
+/// A recurring weekly working window for a single staff member.
+/// One row per (user, weekday); absence of a row means the staff member
+/// does not work that day.
+model StaffAvailability {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dayOfWeek Int // 0 = Sunday … 6 = Saturday
+  startTime String // "HH:mm" local
+  endTime   String // "HH:mm" local
+  createdAt DateTime @default(now())
+
+  @@unique([userId, dayOfWeek])
+  @@index([userId])
 }
 
 model Service {
@@ -79,11 +113,41 @@ model Appointment {
   customerName  String
   customerEmail String            @default("")
   customerPhone String?
+  notes         String?
   startTime     DateTime
+  endTime       DateTime?
   status        AppointmentStatus @default(PENDING)
+  // Opaque token that lets the customer manage (reschedule/cancel) their
+  // own booking without an account.
+  manageToken   String            @unique @default(uuid())
   tenantId      String
   tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   serviceId     String
   service       Service           @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  // The staff member assigned to deliver this appointment.
+  staffId       String?
+  staff         User?             @relation("StaffAppointments", fields: [staffId], references: [id], onDelete: SetNull)
   createdAt     DateTime          @default(now())
+
+  @@index([tenantId, startTime])
+  @@index([tenantId, startTime, endTime])
+  @@index([staffId, startTime])
+  @@index([staffId, startTime, endTime])
+}
+
+/// A one-off blocked interval — prevents public bookings and shows on the calendar.
+/// When staffId is null the block applies to every provider.
+model BlockedSlot {
+  id        String   @id @default(uuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  staffId   String?
+  staff     User?    @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  startTime DateTime
+  endTime   DateTime
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([tenantId, startTime])
+  @@index([staffId, startTime])
 }

@@ -13,30 +13,46 @@ export default function DeleteServiceButton({ serviceId, tenantId, hasBookings }
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function handleDelete() {
     setLoading(true);
+    setError(null);
     try {
-      await fetch(`/api/tenants/${tenantId}/services/${serviceId}`, { method: "DELETE" });
+      const res = await fetch(`/api/tenants/${tenantId}/services`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serviceId }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(json?.error ?? "Failed to delete service.");
+        return;
+      }
       router.refresh();
+      setConfirming(false);
+    } catch {
+      setError("Network error. Please try again.");
     } finally {
       setLoading(false);
-      setConfirming(false);
     }
   }
 
   if (confirming) {
     return (
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-muted-foreground">Sure?</span>
-        <button onClick={handleDelete} disabled={loading}
-          className="rounded px-2 py-1 text-xs font-medium bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50">
-          {loading ? "…" : "Yes, delete"}
-        </button>
-        <button onClick={() => setConfirming(false)}
-          className="rounded px-2 py-1 text-xs font-medium border border-border hover:bg-muted">
-          Cancel
-        </button>
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-muted-foreground">Sure?</span>
+          <button onClick={handleDelete} disabled={loading}
+            className="rounded px-2 py-1 text-xs font-medium bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50">
+            {loading ? "…" : "Yes, delete"}
+          </button>
+          <button onClick={() => { setConfirming(false); setError(null); }} disabled={loading}
+            className="rounded px-2 py-1 text-xs font-medium border border-border hover:bg-muted">
+            Cancel
+          </button>
+        </div>
+        {error && <p className="text-xs text-destructive">{error}</p>}
       </div>
     );
   }

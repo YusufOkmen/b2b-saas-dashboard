@@ -38,8 +38,10 @@ export type CreateAppointmentPayload = {
   customerName: string;
   customerEmail: string;
   customerPhone?: string;
+  notes?: string;
   startTime: string; // ISO 8601
   serviceId: string;
+  staffId?: string;
 };
 
 export type UpdateAppointmentStatusPayload = {

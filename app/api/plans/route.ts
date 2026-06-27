@@ -17,6 +17,7 @@ const createPlanSchema = z.object({
   name: z.string().min(2).max(80),
   price: z.number().nonnegative(),
   max_appointments: z.number().int().positive(),
+  stripePriceId: z.string().min(3).optional().nullable(),
 });
 
 export async function GET() {

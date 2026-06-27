@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { COMMON_TIMEZONES } from "@/lib/timezone";
 
 interface AvailabilityFormProps {
   tenantId: string;
@@ -11,6 +12,7 @@ interface AvailabilityFormProps {
     closeTime: string;
     slotMinutes: number;
     workingDays: number[];
+    timezone: string;
   };
 }
 
@@ -32,6 +34,7 @@ export default function AvailabilityForm({ tenantId, initial }: AvailabilityForm
   const [closeTime, setCloseTime] = useState(initial.closeTime);
   const [slotMinutes, setSlotMinutes] = useState(initial.slotMinutes);
   const [workingDays, setWorkingDays] = useState<number[]>(initial.workingDays);
+  const [timezone, setTimezone] = useState(initial.timezone);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
 
@@ -60,7 +63,7 @@ export default function AvailabilityForm({ tenantId, initial }: AvailabilityForm
       const res = await fetch(`/api/tenants/${tenantId}/availability`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ openTime, closeTime, slotMinutes, workingDays }),
+        body: JSON.stringify({ openTime, closeTime, slotMinutes, workingDays, timezone }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok) {
@@ -120,6 +123,27 @@ export default function AvailabilityForm({ tenantId, initial }: AvailabilityForm
             ))}
           </select>
         </div>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <label className="text-sm font-medium">Business timezone</label>
+        <p className="text-xs text-muted-foreground">
+          Slot times and booking hours are calculated in this timezone.
+        </p>
+        <select
+          value={timezone}
+          onChange={(e) => {
+            setTimezone(e.target.value);
+            setStatus("idle");
+          }}
+          className="rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+        >
+          {COMMON_TIMEZONES.map((tz) => (
+            <option key={tz} value={tz}>
+              {tz}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="flex flex-col gap-2">

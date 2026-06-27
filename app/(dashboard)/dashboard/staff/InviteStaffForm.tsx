@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { z } from "zod";
 
 const schema = z.object({
+  name: z.string().min(2, "Name must be at least 2 characters"),
   email: z.string().email("Enter a valid email address"),
   password: z.string().min(8, "Password must be at least 8 characters"),
 });
@@ -13,7 +14,7 @@ type Values = z.infer<typeof schema>;
 
 export default function InviteStaffForm({ tenantId }: { tenantId: string }) {
   const router = useRouter();
-  const [values, setValues] = useState<Values>({ email: "", password: "" });
+  const [values, setValues] = useState<Values>({ name: "", email: "", password: "" });
   const [errors, setErrors] = useState<Partial<Record<keyof Values, string>>>({});
   const [apiError, setApiError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -48,8 +49,8 @@ export default function InviteStaffForm({ tenantId }: { tenantId: string }) {
       });
       const json = await res.json();
       if (!res.ok) { setApiError(json.error ?? "Failed to invite staff."); return; }
-      setSuccess(`${json.data.email} has been added as staff.`);
-      setValues({ email: "", password: "" });
+      setSuccess(`${json.data.name ?? json.data.email} has been added as staff.`);
+      setValues({ name: "", email: "", password: "" });
       router.refresh();
     } catch {
       setApiError("Network error. Please try again.");
@@ -60,6 +61,10 @@ export default function InviteStaffForm({ tenantId }: { tenantId: string }) {
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <Field label="Full Name" error={errors.name}>
+        <input name="name" value={values.name} onChange={handleChange}
+          placeholder="Jane Doe" className={input(!!errors.name)} />
+      </Field>
       <Field label="Email Address" error={errors.email}>
         <input name="email" type="email" value={values.email} onChange={handleChange}
           placeholder="staff@yourbusiness.com" className={input(!!errors.email)} />

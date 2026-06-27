@@ -10,9 +10,11 @@ interface Appointment {
   customerName: string;
   customerEmail: string;
   customerPhone: string | null;
+  notes: string | null;
   startTimeLabel: string;
   status: AppointmentStatus;
   service: { title: string; durationMin: number };
+  staffName: string | null;
 }
 
 interface AppointmentTableProps {
@@ -58,9 +60,9 @@ export default function AppointmentTable({ appointments, tenantId }: Appointment
         <thead>
           <tr className="border-b border-border bg-muted/50">
             <th className="text-left px-4 py-3 font-medium">Customer</th>
-            <th className="text-left px-4 py-3 font-medium">Email</th>
-            <th className="text-left px-4 py-3 font-medium">Phone</th>
+            <th className="text-left px-4 py-3 font-medium">Contact</th>
             <th className="text-left px-4 py-3 font-medium">Service</th>
+            <th className="text-left px-4 py-3 font-medium">Provider</th>
             <th className="text-left px-4 py-3 font-medium">Date & Time</th>
             <th className="text-left px-4 py-3 font-medium">Status</th>
             <th className="text-left px-4 py-3 font-medium">Actions</th>
@@ -68,15 +70,27 @@ export default function AppointmentTable({ appointments, tenantId }: Appointment
         </thead>
         <tbody>
           {appointments.map((appt) => (
-            <tr key={appt.id} className="border-b border-border last:border-0 hover:bg-muted/20 transition-colors">
-              <td className="px-4 py-3 font-medium">{appt.customerName}</td>
-              <td className="px-4 py-3 text-muted-foreground">{appt.customerEmail || "—"}</td>
-              <td className="px-4 py-3 text-muted-foreground">{appt.customerPhone ?? "—"}</td>
+            <tr key={appt.id} className="border-b border-border last:border-0 hover:bg-muted/20 transition-colors align-top">
+              <td className="px-4 py-3">
+                <p className="font-medium">{appt.customerName}</p>
+                {appt.notes && (
+                  <p className="mt-0.5 max-w-[16rem] text-xs text-muted-foreground italic">
+                    “{appt.notes}”
+                  </p>
+                )}
+              </td>
+              <td className="px-4 py-3 text-muted-foreground">
+                <p>{appt.customerEmail || "—"}</p>
+                <p className="text-xs">{appt.customerPhone ?? ""}</p>
+              </td>
               <td className="px-4 py-3">
                 {appt.service.title}
                 <span className="ml-1 text-xs text-muted-foreground">
                   ({appt.service.durationMin}m)
                 </span>
+              </td>
+              <td className="px-4 py-3 text-muted-foreground">
+                {appt.staffName ?? "—"}
               </td>
               <td className="px-4 py-3 text-muted-foreground">
                 {appt.startTimeLabel}

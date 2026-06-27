@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { successResponse, errorResponse } from "@/lib/api-response";
 import { UserRole } from "@prisma/client";
+import { isValidTimezone } from "@/lib/timezone";
 
 async function authoriseTenant(tenantId: string) {
   const session = await getSession();
@@ -22,6 +23,11 @@ const updateAvailabilitySchema = z
     closeTime: z.string().regex(TIME_RE, "closeTime must be HH:mm"),
     slotMinutes: z.number().int().min(5).max(240),
     workingDays: z.array(z.number().int().min(0).max(6)).max(7),
+    timezone: z
+      .string()
+      .min(1)
+      .refine((tz) => isValidTimezone(tz), { message: "Invalid timezone." })
+      .optional(),
   })
   .refine((d) => d.openTime < d.closeTime, {
     message: "Opening time must be before closing time.",
@@ -57,12 +63,14 @@ export async function PATCH(
       closeTime: parsed.data.closeTime,
       slotMinutes: parsed.data.slotMinutes,
       workingDays,
+      ...(parsed.data.timezone ? { timezone: parsed.data.timezone } : {}),
     },
     select: {
       openTime: true,
       closeTime: true,
       slotMinutes: true,
       workingDays: true,
+      timezone: true,
     },
   });
 

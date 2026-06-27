@@ -1,31 +1,38 @@
 /**
  * Availability engine.
  *
- * Pure, dependency-free helpers that turn a tenant's working-hours
- * configuration plus its existing appointments into a list of bookable
- * time slots. Shared by the public availability API, the booking POST
- * handler (server-side conflict check) and the calendar UIs.
- *
- * Timezone note: all times are treated as the server's local time, which
- * matches how the booking form converts a `datetime-local` value to an
- * absolute instant. Slots are returned as `Date` objects (absolute
- * instants) so comparisons against stored appointment times are exact.
+ * Slot and overlap logic uses absolute UTC instants. Calendar days and
+ * staff HH:mm windows are interpreted in the tenant's IANA timezone.
  */
 
+import { dayBoundsInTimezone, getZonedParts, zonedDateTimeToUtc } from "@/lib/timezone";
+
 export interface AvailabilityConfig {
-  /** "HH:mm" opening time. */
   openTime: string;
-  /** "HH:mm" closing time. */
   closeTime: string;
-  /** Granularity of the slot grid, in minutes. */
   slotMinutes: number;
-  /** Accepted weekdays. 0 = Sunday … 6 = Saturday. */
   workingDays: number[];
 }
 
 export interface BusySlot {
   start: Date;
-  durationMin: number;
+  end: Date;
+}
+
+export interface DayWindow {
+  startMin: number;
+  endMin: number;
+}
+
+export interface StaffSchedule {
+  staffId: string;
+  window: DayWindow | null;
+  busy: BusySlot[];
+}
+
+export interface StaffSlot {
+  start: Date;
+  staffIds: string[];
 }
 
 const MINUTE = 60_000;
@@ -35,15 +42,10 @@ function parseHM(value: string): { h: number; m: number } {
   return { h: Number.isFinite(h) ? h : 0, m: Number.isFinite(m) ? m : 0 };
 }
 
-/** Return a new Date on the same calendar day as `base` but at `h:m` local. */
-function atTime(base: Date, h: number, m: number): Date {
-  const d = new Date(base);
-  d.setHours(h, m, 0, 0);
-  return d;
-}
-
-export function isWorkingDay(date: Date, config: AvailabilityConfig): boolean {
-  return config.workingDays.includes(date.getDay());
+/** Convert "HH:mm" to minutes from midnight. */
+export function hmToMinutes(value: string): number {
+  const { h, m } = parseHM(value);
+  return h * 60 + m;
 }
 
 function overlapsBusy(start: Date, end: Date, busy: BusySlot[]): boolean {
@@ -51,98 +53,98 @@ function overlapsBusy(start: Date, end: Date, busy: BusySlot[]): boolean {
   const e = end.getTime();
   return busy.some((b) => {
     const bStart = b.start.getTime();
-    const bEnd = bStart + b.durationMin * MINUTE;
-    // Half-open intervals: [start, end) overlaps [bStart, bEnd)
+    const bEnd = b.end.getTime();
     return s < bEnd && e > bStart;
   });
 }
 
+export function isWorkingDay(dayOfWeek: number, config: AvailabilityConfig): boolean {
+  return config.workingDays.includes(dayOfWeek);
+}
+
 /**
- * Compute every bookable slot start-time for the calendar day of `day`.
- *
- * Excludes slots that fall on a non-working day, would run past closing
- * time, overlap an existing appointment, or start in the past.
+ * Compute every bookable slot for a day across staff schedules.
+ * `dayStart` is UTC midnight of the calendar day in the tenant timezone.
  */
-export function computeSlots(opts: {
-  day: Date;
+export function computeStaffDaySlots(opts: {
+  dateStr: string;
+  timeZone: string;
+  dayStart: Date;
   serviceDuration: number;
-  config: AvailabilityConfig;
-  busy: BusySlot[];
+  slotMinutes: number;
+  staff: StaffSchedule[];
   now?: Date;
-}): Date[] {
-  const { day, serviceDuration, config, busy, now = new Date() } = opts;
-
+}): StaffSlot[] {
+  const { dateStr, timeZone, dayStart, serviceDuration, slotMinutes, staff, now = new Date() } =
+    opts;
   if (serviceDuration <= 0) return [];
-  if (!isWorkingDay(day, config)) return [];
 
-  const open = parseHM(config.openTime);
-  const close = parseHM(config.closeTime);
-  const openDate = atTime(day, open.h, open.m);
-  const closeDate = atTime(day, close.h, close.m);
+  let minStart = Infinity;
+  let maxEnd = -Infinity;
+  for (const s of staff) {
+    if (s.window) {
+      minStart = Math.min(minStart, s.window.startMin);
+      maxEnd = Math.max(maxEnd, s.window.endMin);
+    }
+  }
+  if (!Number.isFinite(minStart)) return [];
 
-  if (closeDate.getTime() <= openDate.getTime()) return [];
+  const step = Math.max(slotMinutes, 1);
+  const slots: StaffSlot[] = [];
 
-  const step = Math.max(config.slotMinutes, 1);
-  const slots: Date[] = [];
-
-  for (
-    let t = openDate.getTime();
-    t + serviceDuration * MINUTE <= closeDate.getTime();
-    t += step * MINUTE
-  ) {
-    const slotStart = new Date(t);
-    const slotEnd = new Date(t + serviceDuration * MINUTE);
-
+  for (let m = minStart; m + serviceDuration <= maxEnd; m += step) {
+    const h = Math.floor(m / 60);
+    const min = m % 60;
+    const timeStr = `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+    const slotStart = zonedDateTimeToUtc(dateStr, timeStr, timeZone);
+    const slotEnd = new Date(slotStart.getTime() + serviceDuration * MINUTE);
     if (slotStart.getTime() < now.getTime()) continue;
-    if (overlapsBusy(slotStart, slotEnd, busy)) continue;
 
-    slots.push(slotStart);
+    const staffIds: string[] = [];
+    for (const s of staff) {
+      if (!s.window) continue;
+      if (m < s.window.startMin || m + serviceDuration > s.window.endMin) continue;
+      if (overlapsBusy(slotStart, slotEnd, s.busy)) continue;
+      staffIds.push(s.staffId);
+    }
+
+    if (staffIds.length > 0) slots.push({ start: slotStart, staffIds });
   }
 
   return slots;
 }
 
 /**
- * Authoritative check used on the server before persisting a booking.
- * Confirms `start` is a valid, currently-free slot for the given service.
+ * Authoritative server-side check that a staff member is free for a slot.
  */
-export function isSlotAvailable(opts: {
+export function isStaffSlotAvailable(opts: {
   start: Date;
-  serviceDuration: number;
-  config: AvailabilityConfig;
-  busy: BusySlot[];
+  end: Date;
+  slotMinutes: number;
+  schedule: StaffSchedule;
+  timeZone: string;
   now?: Date;
 }): boolean {
-  const { start, serviceDuration, config, busy, now = new Date() } = opts;
-
-  if (serviceDuration <= 0) return false;
-  if (!isWorkingDay(start, config)) return false;
+  const { start, end, slotMinutes, schedule, timeZone, now = new Date() } = opts;
+  if (end.getTime() <= start.getTime()) return false;
+  if (!schedule.window) return false;
   if (start.getTime() < now.getTime()) return false;
 
-  const open = parseHM(config.openTime);
-  const close = parseHM(config.closeTime);
-  const openDate = atTime(start, open.h, open.m);
-  const closeDate = atTime(start, close.h, close.m);
-  const end = new Date(start.getTime() + serviceDuration * MINUTE);
+  const parts = getZonedParts(start, timeZone);
+  const startMin = parts.hour * 60 + parts.minute;
+  const durationMin = Math.round((end.getTime() - start.getTime()) / MINUTE);
+  const endMin = startMin + durationMin;
 
-  if (start.getTime() < openDate.getTime()) return false;
-  if (end.getTime() > closeDate.getTime()) return false;
+  if (startMin < schedule.window.startMin) return false;
+  if (endMin > schedule.window.endMin) return false;
 
-  // Must align to the slot grid.
-  const step = Math.max(config.slotMinutes, 1);
-  const minutesFromOpen = (start.getTime() - openDate.getTime()) / MINUTE;
-  if (Math.abs(minutesFromOpen % step) > 1e-6) return false;
+  const step = Math.max(slotMinutes, 1);
+  if ((startMin - schedule.window.startMin) % step !== 0) return false;
 
-  return !overlapsBusy(start, end, busy);
+  return !overlapsBusy(start, end, schedule.busy);
 }
 
-/** Local calendar-day boundaries [start, end) for a "YYYY-MM-DD" string. */
-export function dayBounds(dateStr: string): { dayStart: Date; dayEnd: Date } | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
-  if (!match) return null;
-  const [, y, m, d] = match.map(Number);
-  const dayStart = new Date(y, m - 1, d, 0, 0, 0, 0);
-  if (Number.isNaN(dayStart.getTime())) return null;
-  const dayEnd = new Date(y, m - 1, d + 1, 0, 0, 0, 0);
-  return { dayStart, dayEnd };
+/** UTC bounds [start, end) for YYYY-MM-DD in a tenant timezone. */
+export function dayBounds(dateStr: string, timeZone: string = "UTC") {
+  return dayBoundsInTimezone(dateStr, timeZone);
 }

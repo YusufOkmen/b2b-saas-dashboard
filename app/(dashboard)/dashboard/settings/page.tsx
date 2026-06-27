@@ -1,28 +1,63 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
+import { UserRole } from "@prisma/client";
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { AppointmentStatus } from "@prisma/client";
+import { monthBoundsInTimezone } from "@/lib/timezone";
+import { isStripeConfigured } from "@/lib/stripe";
 import ChangePasswordForm from "./ChangePasswordForm";
 import AvailabilityForm from "./AvailabilityForm";
+import PlanUpgradeForm from "./PlanUpgradeForm";
 
 export const metadata: Metadata = { title: "Settings" };
 
-export default async function SettingsPage() {
+interface PageProps {
+  searchParams: Promise<{ billing?: string }>;
+}
+
+export default async function SettingsPage({ searchParams }: PageProps) {
   const session = await getSession();
   if (!session?.tenantId) redirect("/login");
 
-  const [tenant, user] = await Promise.all([
+  const { billing } = await searchParams;
+
+  const [tenant, user, plans] = await Promise.all([
     prisma.tenant.findUnique({
       where: { id: session.tenantId },
-      include: { plan: { select: { name: true, price: true, max_appointments: true } } },
+      include: {
+        plan: {
+          select: { id: true, name: true, price: true, max_appointments: true },
+        },
+      },
     }),
     prisma.user.findUnique({
       where: { id: session.sub },
       select: { id: true, email: true, role: true },
     }),
+    prisma.plan.findMany({
+      orderBy: { price: "asc" },
+      select: {
+        id: true,
+        name: true,
+        price: true,
+        max_appointments: true,
+        stripePriceId: true,
+      },
+    }),
   ]);
 
   if (!tenant || !user) redirect("/login");
+
+  const { monthStart, monthEnd } = monthBoundsInTimezone(new Date(), tenant.timezone);
+  const appointmentsThisMonth = await prisma.appointment.count({
+    where: {
+      tenantId: tenant.id,
+      status: { not: AppointmentStatus.CANCELLED },
+      startTime: { gte: monthStart, lt: monthEnd },
+    },
+  });
 
   const bookingUrl = `${process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"}/${tenant.slug}`;
 
@@ -52,7 +87,13 @@ export default async function SettingsPage() {
         <div>
           <h2 className="text-base font-semibold">Booking Availability</h2>
           <p className="text-sm text-muted-foreground mt-1">
-            Set the hours and days customers can self-book on your public calendar.
+            The <span className="font-medium">slot length</span> sets the booking grid
+            (e.g. every 30 min). Each provider&rsquo;s actual working hours are set per
+            person under{" "}
+            <Link href="/dashboard/staff" className="text-primary underline">
+              Staff
+            </Link>
+            .
           </p>
         </div>
         <AvailabilityForm
@@ -62,6 +103,7 @@ export default async function SettingsPage() {
             closeTime: tenant.closeTime,
             slotMinutes: tenant.slotMinutes,
             workingDays: tenant.workingDays,
+            timezone: tenant.timezone,
           }}
         />
       </section>
@@ -69,12 +111,32 @@ export default async function SettingsPage() {
       {/* Subscription */}
       <section className="rounded-xl border border-border bg-card p-6 space-y-4">
         <h2 className="text-base font-semibold">Subscription</h2>
+
+        {billing === "success" && (
+          <p className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">
+            Payment received — your plan has been updated.
+          </p>
+        )}
+        {billing === "cancelled" && (
+          <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
+            Checkout was cancelled. No changes were made.
+          </p>
+        )}
+
         <InfoRow label="Current Plan" value={tenant.plan.name} />
         <InfoRow label="Monthly Price" value={`$${tenant.plan.price.toFixed(2)}`} />
-        <InfoRow label="Appointment Limit" value={tenant.plan.max_appointments.toLocaleString()} />
-        <p className="text-xs text-muted-foreground pt-1">
-          To change your plan, contact your administrator.
-        </p>
+        <InfoRow
+          label="Appointments This Month"
+          value={`${appointmentsThisMonth.toLocaleString()} / ${tenant.plan.max_appointments.toLocaleString()}`}
+        />
+        <InfoRow label="Timezone" value={tenant.timezone} mono />
+        <PlanUpgradeForm
+          plans={plans}
+          currentPlanId={tenant.plan.id}
+          isOwner={user.role === UserRole.OWNER}
+          stripeEnabled={isStripeConfigured()}
+          subscriptionStatus={tenant.subscriptionStatus}
+        />
       </section>
 
       {/* Account */}

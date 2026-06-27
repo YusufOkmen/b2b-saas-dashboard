@@ -9,7 +9,7 @@ export interface SendEmailResult {
 
 function getResendClient(): Resend | null {
   const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey || apiKey.startsWith("re_xxxx")) {
+  if (!apiKey || apiKey.startsWith("your_")) {
     console.warn("[Email] RESEND_API_KEY is missing or is a placeholder. Value:", apiKey ?? "(undefined)");
     return null;
   }

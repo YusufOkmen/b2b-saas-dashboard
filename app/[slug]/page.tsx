@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { prisma } from "@/lib/prisma";
 import { formatPrice, formatDuration } from "@/lib/utils";
 import BookingCalendar from "@/components/booking/BookingCalendar";
+import { UserRole } from "@prisma/client";
 import type { TenantWithPlan } from "@/types";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -61,6 +62,34 @@ async function getServicesByTenantId(tenantId: string) {
   });
 }
 
+/**
+ * Bookable providers: staff/owners that have at least one weekly working
+ * window. Each carries the weekdays they work so the calendar can disable
+ * days nobody is available.
+ */
+async function getBookableStaff(tenantId: string) {
+  const staff = await prisma.user.findMany({
+    where: {
+      tenantId,
+      role: { in: [UserRole.OWNER, UserRole.STAFF] },
+      availability: { some: {} },
+    },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      availability: { select: { dayOfWeek: true } },
+    },
+  });
+
+  return staff.map((s) => ({
+    id: s.id,
+    name: s.name ?? s.email.split("@")[0],
+    workingDays: s.availability.map((a) => a.dayOfWeek),
+  }));
+}
+
 // ─── Page ────────────────────────────────────────────────────────────────────
 
 export default async function TenantBookingPage({ params }: PageProps) {
@@ -72,7 +101,10 @@ export default async function TenantBookingPage({ params }: PageProps) {
     notFound();
   }
 
-  const services = await getServicesByTenantId(tenant.id);
+  const [services, staff] = await Promise.all([
+    getServicesByTenantId(tenant.id),
+    getBookableStaff(tenant.id),
+  ]);
 
   return (
     <main className="min-h-screen bg-background">
@@ -123,12 +155,7 @@ export default async function TenantBookingPage({ params }: PageProps) {
           <BookingCalendar
             tenantSlug={tenant.slug}
             services={services}
-            config={{
-              openTime: tenant.openTime,
-              closeTime: tenant.closeTime,
-              slotMinutes: tenant.slotMinutes,
-              workingDays: tenant.workingDays,
-            }}
+            staff={staff}
           />
         </section>
       </div>

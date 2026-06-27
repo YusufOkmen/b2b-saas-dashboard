@@ -5,6 +5,8 @@ import { getSession } from "@/lib/auth";
 import { successResponse, errorResponse } from "@/lib/api-response";
 import { AppointmentStatus, UserRole } from "@prisma/client";
 import { buildAppointmentConfirmedEmail, sendEmail } from "@/lib/email";
+import { computeEndTime } from "@/lib/appointment-time";
+import { checkAppointmentLimit } from "@/lib/plan-limits";
 
 async function authoriseTenant(tenantId: string) {
   const session = await getSession();
@@ -50,6 +52,109 @@ export async function GET(
 const updateStatusSchema = z.object({
   status: z.nativeEnum(AppointmentStatus),
 });
+
+const createAppointmentSchema = z.object({
+  customerName: z.string().min(2).max(120),
+  customerEmail: z
+    .string()
+    .email("Enter a valid email address")
+    .optional()
+    .or(z.literal("")),
+  customerPhone: z
+    .string()
+    .regex(/^\+?[0-9\s\-().]{7,30}$/, "Invalid phone number")
+    .optional()
+    .or(z.literal("")),
+  serviceId: z.string().uuid(),
+  staffId: z.string().uuid().optional(),
+  notes: z.string().max(1000).optional().or(z.literal("")),
+  startTime: z.string().datetime({ message: "startTime must be an ISO-8601 datetime" }),
+  status: z.nativeEnum(AppointmentStatus).optional(),
+});
+
+/**
+ * POST /api/tenants/[tenantId]/appointments
+ * Manually create an appointment from the dashboard (walk-in / phone booking).
+ * Skips public availability checks — staff can book any valid time.
+ */
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ tenantId: string }> }
+) {
+  const { tenantId } = await params;
+  const { error } = await authoriseTenant(tenantId);
+  if (error) return error;
+
+  const body: unknown = await request.json().catch(() => null);
+  const parsed = createAppointmentSchema.safeParse(body);
+
+  if (!parsed.success) {
+    return errorResponse(parsed.error.issues[0]?.message ?? "Invalid input.", 422);
+  }
+
+  const {
+    customerName,
+    customerEmail,
+    customerPhone,
+    serviceId,
+    staffId,
+    notes,
+    startTime,
+    status,
+  } = parsed.data;
+
+  const limitCheck = await checkAppointmentLimit(tenantId);
+  if (!limitCheck.allowed) {
+    return errorResponse(limitCheck.message ?? "Appointment limit reached.", 403);
+  }
+
+  const service = await prisma.service.findFirst({
+    where: { id: serviceId, tenantId },
+    select: { id: true, durationMin: true },
+  });
+  if (!service) return errorResponse("Service not found.", 404);
+
+  if (staffId) {
+    const staff = await prisma.user.findFirst({
+      where: {
+        id: staffId,
+        tenantId,
+        role: { in: [UserRole.OWNER, UserRole.STAFF] },
+      },
+      select: { id: true },
+    });
+    if (!staff) return errorResponse("Staff member not found.", 404);
+  }
+
+  const start = new Date(startTime);
+  const end = computeEndTime(start, service.durationMin);
+
+  const appointment = await prisma.appointment.create({
+    data: {
+      customerName,
+      customerEmail: customerEmail || "",
+      customerPhone: customerPhone || null,
+      notes: notes || null,
+      startTime: start,
+      endTime: end,
+      tenantId,
+      serviceId: service.id,
+      staffId: staffId ?? null,
+      status: status ?? AppointmentStatus.CONFIRMED,
+    },
+    select: {
+      id: true,
+      customerName: true,
+      startTime: true,
+      endTime: true,
+      status: true,
+      service: { select: { title: true } },
+      staff: { select: { name: true, email: true } },
+    },
+  });
+
+  return successResponse(appointment, 201);
+}
 
 /**
  * PATCH /api/tenants/[tenantId]/appointments
